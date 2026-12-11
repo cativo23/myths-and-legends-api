@@ -61,7 +61,7 @@ CHANGELOG.md, docs/ROADMAP.md
 ## Commit sequence (one concern each)
 
 1. `docs(specs): specify text search on the entity list (009)` (done)
-2. `docs(specs): plan and task the entity list search (009)`
+2. `docs(specs): plan the entity list search (009)` and `docs(specs): task the entity list search (009)`
 3. `test(entities): pin /entities/search behavior before touching it` (passes on arrival)
 4. `feat(entities): add optional q to the entity list` (tests first inside the commit history: Red seen, then Green)
 5. `docs(api): mark /entities/search deprecated`
