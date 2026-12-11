@@ -63,7 +63,7 @@ The content of this API is offered for educational and cultural purposes. When a
 
 Admin endpoints (create, update, delete) are documented at `/admin/docs` (requires authentication).
     """,
-    version="0.2.0",
+    version="0.2.1",
     openapi_url=None,  # Disable default openapi.json
     docs_url=None,  # Disable default /docs
     redoc_url=None,  # Disable default /redoc

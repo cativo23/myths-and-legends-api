@@ -31,6 +31,20 @@ class EntityService(CRUDBaseService[Entity, EntityCreate, EntityUpdate]):
         stmt = self._get_base_query().where(Entity.id == item_id)
         return db.execute(stmt).scalar_one_or_none()
 
+    @staticmethod
+    def _matches_term(term: str):
+        """Case-insensitive substring match on name, description or origin.
+
+        Single definition shared by `search` and the list's `q`, so the two
+        endpoints cannot drift apart (spec 009, FR-002). `%` and `_` in the
+        term are intentionally not escaped (roadmap risk 10).
+        """
+        return or_(
+            Entity.name.ilike(f"%{term}%"),
+            Entity.description.ilike(f"%{term}%"),
+            Entity.origin.ilike(f"%{term}%"),
+        )
+
     def _apply_filters(
         self,
         stmt: Select,
@@ -38,8 +52,9 @@ class EntityService(CRUDBaseService[Entity, EntityCreate, EntityUpdate]):
         entity_type: EntityTypeName | None = None,
         category: CategoryName | None = None,
         is_active: bool | None = True,
+        q: str | None = None,
     ) -> Select:
-        """Apply the common entity_type/category/is_active filters to a query."""
+        """Apply the common entity_type/category/is_active/q filters to a query."""
         filters = []
         if entity_type:
             filters.append(Entity.entity_type.has(name=entity_type))
@@ -47,6 +62,9 @@ class EntityService(CRUDBaseService[Entity, EntityCreate, EntityUpdate]):
             filters.append(Entity.category.has(name=category))
         if is_active is not None:
             filters.append(Entity.is_active == is_active)
+        # `is not None`, not truthiness: the endpoint already rejects an empty q.
+        if q is not None:
+            filters.append(self._matches_term(q))
 
         if filters:
             stmt = stmt.where(and_(*filters))
@@ -79,6 +97,7 @@ class EntityService(CRUDBaseService[Entity, EntityCreate, EntityUpdate]):
         entity_type: EntityTypeName | None = None,
         category: CategoryName | None = None,
         is_active: bool | None = True,
+        q: str | None = None,
         params: AbstractParams | None = None,
         sort: str = "name",
         order: SortOrder = "asc",
@@ -101,19 +120,14 @@ class EntityService(CRUDBaseService[Entity, EntityCreate, EntityUpdate]):
             entity_type=entity_type,
             category=category,
             is_active=is_active,
+            q=q,
         )
         stmt = apply_sort(stmt, Entity, sort, order)
         return paginate_sqlalchemy(db, stmt, params)
 
     def search(self, db: Session, *, term: str) -> list[Entity]:
         """Search entities by name, alternative_names, description, or origin"""
-        stmt = self._get_base_query().where(
-            or_(
-                Entity.name.ilike(f"%{term}%"),
-                Entity.description.ilike(f"%{term}%"),
-                Entity.origin.ilike(f"%{term}%"),
-            )
-        )
+        stmt = self._get_base_query().where(self._matches_term(term))
         return db.execute(stmt).scalars().all()
 
     def get_relations_graph(

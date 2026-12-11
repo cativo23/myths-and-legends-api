@@ -1428,3 +1428,181 @@ class TestEntityImageCredit:
 
         assert detail["image_credit"] == "Ana Perez"
         assert listing[0]["image_credit"] == "Ana Perez"
+
+
+class TestSearchEndpointContract:
+    """`GET /entities/search` is deprecated but must not change (spec 009, FR-006).
+
+    These pin today's behavior so the list's new `q` cannot alter it by accident.
+    """
+
+    URL = "/api/v1/entities/search"
+
+    @pytest.fixture
+    def entities(self, db: Session) -> None:
+        category = Category(name=CategoryName.MYTH, description="A myth")
+        entity_type = EntityType(name=EntityTypeName.CHARACTER, description="A character")
+        db.add_all([category, entity_type])
+        db.commit()
+        ids = {"category_id": category.id, "entity_type_id": entity_type.id}
+        db.add_all(
+            [
+                Entity(name="Sihuanaba", description="Night spirit", origin="Rivers", is_active=True, **ids),
+                Entity(name="Cadejo", description="Guardian of drunks", origin="Night roads", is_active=False, **ids),
+            ]
+        )
+        db.commit()
+
+    def test_should_return_a_plain_list_not_a_page(self, client, entities):
+        body = client.get(self.URL, params={"q": "Sihuanaba"}).json()
+
+        assert isinstance(body, list)
+        assert [e["name"] for e in body] == ["Sihuanaba"]
+
+    def test_should_include_inactive_entities(self, client, entities):
+        body = client.get(self.URL, params={"q": "Cadejo"}).json()
+
+        assert [e["name"] for e in body] == ["Cadejo"]
+
+    def test_should_match_name_description_and_origin_once_each(self, client, entities):
+        # "night" is in Sihuanaba's description and in Cadejo's origin.
+        body = client.get(self.URL, params={"q": "night"}).json()
+
+        assert sorted(e["name"] for e in body) == ["Cadejo", "Sihuanaba"]
+
+    @pytest.mark.parametrize("params", [{}, {"q": ""}, {"q": "x" * 201}])
+    def test_should_reject_a_missing_empty_or_overlong_query(self, client, params):
+        assert client.get(self.URL, params=params).status_code == 422
+
+    def test_should_not_announce_deprecation_in_headers(self, client, entities):
+        response = client.get(self.URL, params={"q": "Cadejo"})
+
+        assert "deprecation" not in response.headers
+        assert "sunset" not in response.headers
+
+
+class TestEntitiesListSearch:
+    """`GET /entities/?q=` filters by the same rule as `/entities/search` (spec 009)."""
+
+    URL = "/api/v1/entities/"
+
+    @pytest.fixture
+    def entities(self, db: Session) -> None:
+        myth = Category(name=CategoryName.MYTH, description="A myth")
+        legend = Category(name=CategoryName.LEGEND, description="A legend")
+        character = EntityType(name=EntityTypeName.CHARACTER, description="A character")
+        place = EntityType(name=EntityTypeName.PLACE, description="A place")
+        db.add_all([myth, legend, character, place])
+        db.commit()
+        db.add_all(
+            [
+                Entity(name="Sihuanaba", description="Night spirit", origin="Rivers",
+                       category_id=legend.id, entity_type_id=character.id),
+                Entity(name="Cadejo", description="Guardian of drunks", origin="Night roads",
+                       category_id=legend.id, entity_type_id=character.id),
+                Entity(name="Night Market", description="Where spirits trade", origin="Old town",
+                       category_id=myth.id, entity_type_id=place.id),
+                # Matches "lantern" in both name and description: must appear once.
+                Entity(name="Lantern Bearer", description="Carries a lantern", origin="Hills",
+                       category_id=myth.id, entity_type_id=character.id),
+                Entity(name="Night Ghost", description="Retired", origin="Night",
+                       category_id=myth.id, entity_type_id=character.id, is_active=False),
+                Entity(name="Space Walker", description="Has a space in its name", origin="Sky",
+                       category_id=myth.id, entity_type_id=character.id),
+                # Inactive and not matching "night": q must still narrow is_active=false.
+                Entity(name="Quiet Ghost", description="Retired", origin="Cave",
+                       category_id=myth.id, entity_type_id=character.id, is_active=False),
+            ]
+        )
+        db.commit()
+
+    def _names(self, client, **params) -> list[str]:
+        response = client.get(self.URL, params=params)
+        assert response.status_code == 200
+        return [e["name"] for e in response.json()["items"]]
+
+    @pytest.mark.parametrize(
+        "term, expected",
+        [
+            ("sihuanaba", ["Sihuanaba"]),  # name, lower case
+            ("DRUNKS", ["Cadejo"]),  # description, upper case
+            ("old town", ["Night Market"]),  # origin
+        ],
+    )
+    def test_should_match_name_description_and_origin_ignoring_case(
+        self, client, entities, term, expected
+    ):
+        assert self._names(client, q=term) == expected
+
+    def test_should_combine_q_with_entity_type(self, client, entities):
+        assert self._names(client, q="night", entity_type="PLACE") == ["Night Market"]
+        assert self._names(client, q="night", entity_type="CHARACTER") == ["Cadejo", "Sihuanaba"]
+
+    def test_should_combine_q_with_category(self, client, entities):
+        assert self._names(client, q="night", category="LEGEND") == ["Cadejo", "Sihuanaba"]
+        assert self._names(client, q="night", category="MYTH") == ["Night Market"]
+
+    def test_should_exclude_inactive_matches_by_default(self, client, entities):
+        assert "Night Ghost" not in self._names(client, q="night")
+
+    def test_should_include_inactive_matches_when_asked(self, client, entities):
+        assert self._names(client, q="night", is_active="false") == ["Night Ghost"]
+
+    def test_should_sort_and_page_only_the_matches(self, client, entities):
+        first = client.get(self.URL, params={"q": "night", "sort": "name", "order": "desc", "size": 2})
+        second = client.get(
+            self.URL, params={"q": "night", "sort": "name", "order": "desc", "size": 2, "page": 2}
+        )
+
+        assert [e["name"] for e in first.json()["items"]] == ["Sihuanaba", "Night Market"]
+        assert [e["name"] for e in second.json()["items"]] == ["Cadejo"]
+        assert first.json()["total"] == 3
+        assert first.json()["pages"] == 2
+
+    def test_should_return_an_empty_page_when_nothing_matches(self, client, entities):
+        body = client.get(self.URL, params={"q": "no-such-term"}).json()
+
+        assert body["items"] == []
+        assert body["total"] == 0
+
+    def test_should_return_an_entity_once_when_several_fields_match(self, client, entities):
+        assert self._names(client, q="lantern") == ["Lantern Bearer"]
+
+    def test_should_not_filter_when_q_is_absent(self, client, entities):
+        assert self._names(client) == [
+            "Cadejo", "Lantern Bearer", "Night Market", "Sihuanaba", "Space Walker",
+        ]
+
+    def test_should_not_trim_q(self, client, entities):
+        # " space" only matches a name/description with a space before "space".
+        assert self._names(client, q=" space") == ["Space Walker"]
+
+    @pytest.mark.parametrize("length", [1, 200])
+    def test_should_accept_q_at_the_length_bounds(self, client, entities, length):
+        assert client.get(self.URL, params={"q": "n" * length}).status_code == 200
+
+    @pytest.mark.parametrize("q", ["", "x" * 201])
+    def test_should_reject_empty_or_overlong_q(self, client, entities, q):
+        assert client.get(self.URL, params={"q": q}).status_code == 422
+
+    @pytest.mark.parametrize("term", ["night", "spirit", "lantern", "no-such-term"])
+    def test_should_match_the_same_entities_as_the_search_endpoint(self, client, db, term):
+        # Active entities only: the search endpoint also returns inactive ones.
+        category = Category(name=CategoryName.MYTH, description="A myth")
+        entity_type = EntityType(name=EntityTypeName.CHARACTER, description="A character")
+        db.add_all([category, entity_type])
+        db.commit()
+        ids = {"category_id": category.id, "entity_type_id": entity_type.id}
+        db.add_all(
+            [
+                Entity(name="Night Walker", description="Walks", origin="Hills", **ids),
+                Entity(name="Echo", description="A spirit", origin="Caves", **ids),
+                Entity(name="Lantern", description="Light", origin="Night sky", **ids),
+            ]
+        )
+        db.commit()
+
+        listed = sorted(self._names(client, q=term))
+        searched = sorted(e["name"] for e in client.get(f"{self.URL}search", params={"q": term}).json())
+
+        assert listed == searched
