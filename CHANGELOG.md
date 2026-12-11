@@ -5,6 +5,29 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] - 2026-12-10
+
+Additive release for the web catalog. No other contract changes.
+
+### Added
+
+- Optional `q` on `GET /entities` (1 to 200 characters): case-insensitive match on
+  `name`, `description` or `origin`, the same rule as `/entities/search`. It combines
+  with `entity_type`, `category`, `is_active`, `sort`, `order`, `page` and `size`, and
+  the paginated `total` counts only the matches. Unlike `/entities/search`, inactive
+  entities are left out unless `is_active=false`. An empty or longer-than-200 `q`
+  answers `422`. `%` and `_` still act as wildcards (roadmap risk 10).
+
+### Deprecated
+
+- `GET /entities/search` is marked deprecated in OpenAPI and points to `q` on the list.
+  Its behavior is unchanged (plain list, inactive entities included) and there is no
+  removal date yet.
+
+### Changed
+
+- OpenAPI `info.version` is `0.2.1`.
+
 ## [0.2.0] - 2026-11-28
 
 API frozen for the frontend: the contract changes below were made before the
