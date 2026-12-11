@@ -1428,3 +1428,54 @@ class TestEntityImageCredit:
 
         assert detail["image_credit"] == "Ana Perez"
         assert listing[0]["image_credit"] == "Ana Perez"
+
+
+class TestSearchEndpointContract:
+    """`GET /entities/search` is deprecated but must not change (spec 009, FR-006).
+
+    These pin today's behavior so the list's new `q` cannot alter it by accident.
+    """
+
+    URL = "/api/v1/entities/search"
+
+    @pytest.fixture
+    def entities(self, db: Session) -> None:
+        category = Category(name=CategoryName.MYTH, description="A myth")
+        entity_type = EntityType(name=EntityTypeName.CHARACTER, description="A character")
+        db.add_all([category, entity_type])
+        db.commit()
+        ids = {"category_id": category.id, "entity_type_id": entity_type.id}
+        db.add_all(
+            [
+                Entity(name="Sihuanaba", description="Night spirit", origin="Rivers", is_active=True, **ids),
+                Entity(name="Cadejo", description="Guardian of drunks", origin="Night roads", is_active=False, **ids),
+            ]
+        )
+        db.commit()
+
+    def test_should_return_a_plain_list_not_a_page(self, client, entities):
+        body = client.get(self.URL, params={"q": "Sihuanaba"}).json()
+
+        assert isinstance(body, list)
+        assert [e["name"] for e in body] == ["Sihuanaba"]
+
+    def test_should_include_inactive_entities(self, client, entities):
+        body = client.get(self.URL, params={"q": "Cadejo"}).json()
+
+        assert [e["name"] for e in body] == ["Cadejo"]
+
+    def test_should_match_name_description_and_origin_once_each(self, client, entities):
+        # "night" is in Sihuanaba's description and in Cadejo's origin.
+        body = client.get(self.URL, params={"q": "night"}).json()
+
+        assert sorted(e["name"] for e in body) == ["Cadejo", "Sihuanaba"]
+
+    @pytest.mark.parametrize("params", [{}, {"q": ""}, {"q": "x" * 201}])
+    def test_should_reject_a_missing_empty_or_overlong_query(self, client, params):
+        assert client.get(self.URL, params=params).status_code == 422
+
+    def test_should_not_announce_deprecation_in_headers(self, client, entities):
+        response = client.get(self.URL, params={"q": "Cadejo"})
+
+        assert "deprecation" not in response.headers
+        assert "sunset" not in response.headers
