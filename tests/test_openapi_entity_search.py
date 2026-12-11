@@ -29,3 +29,6 @@ def test_should_document_q_on_the_list_as_an_optional_bounded_string():
 def test_should_not_deprecate_the_list():
     assert "deprecated" not in app.openapi()["paths"][LIST]["get"]
 
+
+def test_should_report_api_version_0_2_1():
+    assert app.openapi()["info"]["version"] == "0.2.1"
