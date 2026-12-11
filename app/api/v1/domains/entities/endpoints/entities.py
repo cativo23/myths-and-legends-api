@@ -95,7 +95,13 @@ def list_entities(
     "/search",
     response_model=List[Entity],
     summary="Search Entities",
-    description="Search entities by name, description, or origin using a free-text query.",
+    description=(
+        "**Deprecated**: use `GET /entities` with the `q` parameter, which searches the "
+        "same fields and also supports filters, sorting and pagination. This endpoint "
+        "keeps its behavior: it returns every match as a plain list, inactive entities "
+        "included."
+    ),
+    deprecated=True,
     responses={
         200: {"description": "Successful search results"},
     },
