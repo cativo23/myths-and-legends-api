@@ -54,6 +54,19 @@ def list_entities(
     is_active: Annotated[
         bool | None, Query(description="Filter by active status")
     ] = True,
+    q: Annotated[
+        str | None,
+        Query(
+            min_length=1,
+            max_length=200,
+            description=(
+                "Search term: case-insensitive match on name, description or origin. "
+                "Combines with the other filters. Unlike `/entities/search`, inactive "
+                "entities are left out unless `is_active=false`."
+            ),
+            examples=["Sihuanaba", "river", "night spirit"],
+        ),
+    ] = None,
     page: Annotated[int, Query(ge=1, description="Page number")] = 1,
     size: Annotated[int, Query(ge=1, le=100, description="Items per page")] = 20,
     sort: Annotated[
@@ -71,6 +84,7 @@ def list_entities(
         entity_type=entity_type,
         category=category,
         is_active=is_active,
+        q=q,
         params=Params(page=page, size=size),
         sort=sort,
         order=order,
